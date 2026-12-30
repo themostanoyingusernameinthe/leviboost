@@ -50,6 +50,8 @@ std::atomic<bool> g_cullBehind{true};
 std::atomic<bool> g_disableVsync{false};
 std::atomic<bool> g_logStats{false};
 std::atomic<int> g_capBlocks{64};
+// Degrees from the screen centre that stay visible. Raise it if mobs vanish at the edges.
+constexpr float kViewHalfAngle = 75.0f;
 void logLine(const std::string &line);
 
 using EglSwapBuffersFn = int (*)(void *, void *);
@@ -326,6 +328,15 @@ bool shouldCull(void *actor, bool &behind) {
             behind = true;
             return true;
         }
+
+        // FOV cone: skip entities whose whole bounding sphere is outside it.
+        const float distance = std::sqrt(distanceSquared);
+        if (std::isfinite(dot) && distance > radius) {
+            constexpr float kRadToDeg = 57.2957795f;
+            const float angle = std::acos(std::clamp(dot / distance, -1.0f, 1.0f)) * kRadToDeg;
+            const float margin = std::asin(std::clamp(radius / distance, 0.0f, 1.0f)) * kRadToDeg;
+            if (angle - margin > kViewHalfAngle) return true;
+        }
     }
 
     return false;
@@ -401,7 +412,8 @@ void updatePlayerFromCameraDetour(void *camera, void *component, void *player) {
 
     Vec3f forward{};
     const char *source = nullptr;
-    if (!computeForward(camera, player, forward, source)) {
+    if (!computeForward(camera, player, forward, source) ||
+        std::string_view(source) != "quaternion") {
         g_forwardValid.store(false, std::memory_order_relaxed);
         if (!g_loggedForwardOff.exchange(true)) {
             if (g_logger) g_logger->warn("camera direction unavailable, backface culling stays off");
